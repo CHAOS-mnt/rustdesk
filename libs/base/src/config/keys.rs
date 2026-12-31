@@ -156,6 +156,7 @@ pub const OPTION_ENABLE_IPV6_PUNCH: &str = "enable-ipv6-punch";
 pub const OPTION_ENABLE_PORT_FORWARD_MUX: &str = "enable-port-forward-mux";
 pub const OPTION_ENABLE_WEBRTC: &str = "enable-webrtc";
 pub const OPTION_RELAY_FALLBACK_DELAY: &str = "relay-fallback-delay";
+pub const OPTION_RELAY_PROXY: &str = "relay-proxy";
 pub const OPTION_ALLOW_KCP_CC: &str = "allow-kcp-congestion-control";
 pub const OPTION_HIDE_USERNAME_ON_CARD: &str = "hide-username-on-card";
 pub const OPTION_HIDE_HELP_CARDS: &str = "hide-help-cards";
@@ -357,6 +358,7 @@ pub const KEYS_SETTINGS: &[&str] = &[
     OPTION_ENABLE_TRUSTED_DEVICES,
     OPTION_TRUSTED_DEVICE_EXPIRATION,
     OPTION_RELAY_SERVER,
+    OPTION_RELAY_PROXY,
     OPTION_ICE_SERVERS,
     OPTION_DISABLE_UDP,
     OPTION_ALLOW_INSECURE_TLS_FALLBACK,
