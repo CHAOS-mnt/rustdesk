@@ -783,6 +783,13 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) {
                   changeSocks5Proxy();
                 }),
+          if (!_hideNetwork && !_hideProxy)
+            SettingsTile(
+                title: Text(translate('Relay proxy')),
+                leading: Icon(Icons.alt_route),
+                onPressed: (context) {
+                  changeRelayProxy();
+                }),
           if (isAndroid && !bind.isOutgoingOnly())
             SettingsTile(
                 title: Text(translate('Deploy')),

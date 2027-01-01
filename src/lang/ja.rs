@@ -848,5 +848,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Take over", ""),
         ("mcp-server-tip", ""),
         ("An MCP client wants to connect to {} and take initial control. Your input is blocked until you take over. Allow?", ""),
+        ("Relay proxy", "リレープロキシ"),
+        ("via relay proxy", "リレープロキシ経由"),
+        ("relay_proxy_tip", "リレーデータ接続のみがこのプロキシを使用します。socks5://、http://、https:// に対応（既定: socks5）。空欄にすると無効になります。"),
+        ("Invalid relay proxy URL", "無効なリレープロキシ URL"),
+        ("Unsupported relay proxy scheme", "未対応のリレープロキシプロトコル"),
     ].iter().cloned().collect();
 }

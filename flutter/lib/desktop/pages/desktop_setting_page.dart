@@ -21,6 +21,7 @@ import 'package:flutter_hbb/models/printer_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
+import 'package:flutter_hbb/utils/relay_proxy.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1980,6 +1981,13 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                   title: 'Socks5/Http(s) Proxy',
                   onTap: changeSocks5Proxy,
                 ),
+              if (!hideProxy) divider,
+              if (!hideProxy)
+                listTile(
+                  icon: Icons.alt_route_outlined,
+                  title: 'Relay proxy',
+                  onTap: changeRelayProxy,
+                ),
               if (!hideWebSocket && (!hideServer || !hideProxy)) divider,
               if (!hideWebSocket)
                 switchWidget(
@@ -3472,6 +3480,170 @@ void changeSocks5Proxy() async {
               ],
             ),
             // NOT use Offstage to wrap LinearProgressIndicator
+            if (isInProgress)
+              const LinearProgressIndicator().marginOnly(top: 8),
+          ],
+        ),
+      ),
+      actions: [
+        dialogButton('Cancel', onPressed: close, isOutline: true),
+        if (!isOptFixed) dialogButton('OK', onPressed: submit),
+      ],
+      onSubmit: submit,
+      onCancel: close,
+    );
+  });
+}
+
+void changeRelayProxy() async {
+  final raw = await bind.mainGetOption(key: kOptionRelayProxy);
+  final parsed = parseRelayProxyUrl(raw);
+
+  String proxy = parsed.config?.server ?? raw.trim();
+  String proxyMsg = '';
+  String username = parsed.config?.username ?? '';
+  String password = parsed.config?.password ?? '';
+
+  var proxyController = TextEditingController(text: proxy);
+  var userController = TextEditingController(text: username);
+  var pwdController = TextEditingController(text: password);
+  RxBool obscure = true.obs;
+
+  final isOptFixed = isOptionFixed(kOptionRelayProxy);
+
+  var isInProgress = false;
+  gFFI.dialogManager.show((setState, close, context) {
+    submit() async {
+      setState(() {
+        proxyMsg = '';
+        isInProgress = true;
+      });
+      cancel() {
+        setState(() {
+          isInProgress = false;
+        });
+      }
+
+      final result = buildRelayProxyOption(
+        server: proxyController.text,
+        username: userController.text,
+        password: pwdController.text,
+      );
+      if (result.errorKey != null) {
+        proxyMsg = translate(result.errorKey!);
+        cancel();
+        return;
+      }
+
+      await bind.mainSetOption(
+        key: kOptionRelayProxy,
+        value: result.value ?? '',
+      );
+      close();
+    }
+
+    return CustomAlertDialog(
+      title: Text(translate('Relay proxy')),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 500),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (!isMobile)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 140),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Row(
+                        children: [
+                          Text(
+                            translate('Server'),
+                          ).marginOnly(right: 4),
+                          Tooltip(
+                            waitDuration: Duration(milliseconds: 0),
+                            message: translate("relay_proxy_tip"),
+                            child: Icon(
+                              Icons.help_outline_outlined,
+                              size: 16,
+                              color: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge
+                                  ?.color
+                                  ?.withOpacity(0.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ).marginOnly(right: 10),
+                  ),
+                Expanded(
+                  child: TextField(
+                    decoration: InputDecoration(
+                      errorText: proxyMsg.isNotEmpty ? proxyMsg : null,
+                      labelText: isMobile ? translate('Server') : null,
+                      hintText: 'socks5://127.0.0.1:7890',
+                      helperText:
+                          isMobile ? translate("relay_proxy_tip") : null,
+                      helperMaxLines: isMobile ? 3 : null,
+                    ),
+                    controller: proxyController,
+                    autofocus: true,
+                    enabled: !isOptFixed,
+                  ).workaroundFreezeLinuxMint(),
+                ),
+              ],
+            ).marginOnly(bottom: 8),
+            Row(
+              children: [
+                if (!isMobile)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 140),
+                    child: Text(
+                      '${translate("Username")}:',
+                      textAlign: TextAlign.right,
+                    ).marginOnly(right: 10),
+                  ),
+                Expanded(
+                  child: TextField(
+                    controller: userController,
+                    decoration: InputDecoration(
+                      labelText: isMobile ? translate('Username') : null,
+                    ),
+                    enabled: !isOptFixed,
+                  ).workaroundFreezeLinuxMint(),
+                ),
+              ],
+            ).marginOnly(bottom: 8),
+            Row(
+              children: [
+                if (!isMobile)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 140),
+                    child: Text(
+                      '${translate("Password")}:',
+                      textAlign: TextAlign.right,
+                    ).marginOnly(right: 10),
+                  ),
+                Expanded(
+                  child: Obx(() => TextField(
+                        obscureText: obscure.value,
+                        decoration: InputDecoration(
+                          labelText: isMobile ? translate('Password') : null,
+                          suffixIcon: IconButton(
+                            onPressed: () => obscure.value = !obscure.value,
+                            icon: Icon(obscure.value
+                                ? Icons.visibility_off
+                                : Icons.visibility),
+                          ),
+                        ),
+                        controller: pwdController,
+                        enabled: !isOptFixed,
+                      ).workaroundFreezeLinuxMint()),
+                ),
+              ],
+            ),
             if (isInProgress)
               const LinearProgressIndicator().marginOnly(top: 8),
           ],

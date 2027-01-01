@@ -848,5 +848,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Take over", "接管"),
         ("mcp-server-tip", "允许 Claude 等 MCP 客户端通过 RustDesk 控制远程电脑。客户端以 --mcp 参数启动 RustDesk，不开放网络端口；每次连接和控制请求都需要你的批准。"),
         ("An MCP client wants to connect to {} and take initial control. Your input is blocked until you take over. Allow?", "MCP 客户端想要连接到 {} 并获得初始控制权。在您接管前，您的输入将被阻止。是否允许？"),
+        ("Relay proxy", "中继代理"),
+        ("via relay proxy", "通过中继代理"),
+        ("relay_proxy_tip", "仅中继数据连接使用此代理，支持 socks5://、http://、https://（默认 socks5），留空则禁用。"),
+        ("Invalid relay proxy URL", "无效的中继代理地址"),
+        ("Unsupported relay proxy scheme", "不支持的中继代理协议"),
     ].iter().cloned().collect();
 }

@@ -14,6 +14,7 @@ import '../../consts.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
 import '../../utils/android_documents.dart';
+import '../../utils/relay_proxy.dart';
 import 'home_page.dart';
 
 class ServerPage extends StatefulWidget implements PageShape {
@@ -494,10 +495,16 @@ class ServerInfo extends StatelessWidget {
           Expanded(child: Text(translate('connecting_status')))
         ]);
       } else {
+        final viaRelayProxy = !isWeb &&
+            isRelayProxyConfigured(
+                bind.mainGetOptionSync(key: kOptionRelayProxy));
+        final readyText = viaRelayProxy
+            ? '${translate('Ready')} (${translate('via relay proxy')})'
+            : translate('Ready');
         return Row(children: [
           const Icon(Icons.check, color: colorPositive, size: iconSize)
               .marginOnly(right: iconMarginRight),
-          Expanded(child: Text(translate('Ready')))
+          Expanded(child: Text(readyText))
         ]);
       }
     }

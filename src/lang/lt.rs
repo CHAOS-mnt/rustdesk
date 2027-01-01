@@ -848,5 +848,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Take over", ""),
         ("mcp-server-tip", ""),
         ("An MCP client wants to connect to {} and take initial control. Your input is blocked until you take over. Allow?", ""),
+        ("Relay proxy", ""),
+        ("via relay proxy", ""),
+        ("relay_proxy_tip", ""),
+        ("Invalid relay proxy URL", ""),
+        ("Unsupported relay proxy scheme", ""),
     ].iter().cloned().collect();
 }
