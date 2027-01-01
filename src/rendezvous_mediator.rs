@@ -427,7 +427,7 @@ impl RendezvousMediator {
     pub async fn start_udp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
         log::info!("start udp: {host}");
-        let (mut socket, mut addr) = new_udp_for(&host, CONNECT_TIMEOUT).await?;
+        let (mut socket, mut addr) = connect_rendezvous_udp(&host, CONNECT_TIMEOUT).await?;
         let mut rz = Self {
             addr: addr.clone(),
             host: host.clone(),
@@ -521,10 +521,15 @@ impl RendezvousMediator {
                             if fails >= MAX_FAILS2 {
                                 Config::update_latency(&host, -1);
                                 old_latency = 0;
+                                if Config::is_proxy() {
+                                    bail!("SOCKS5 UDP registration timed out");
+                                }
                                 if last_dns_check.elapsed().as_millis() as i64 > DNS_INTERVAL {
                                     // in some case of network reconnect (dial IP network),
                                     // old UDP socket not work any more after network recover
-                                    if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
+                                    if let Some((s, new_addr)) =
+                                        socket_client::rebind_udp_for(&rz.host).await?
+                                    {
                                         socket = s;
                                         rz.addr = new_addr.clone();
                                         addr = new_addr;
@@ -707,13 +712,19 @@ impl RendezvousMediator {
 
     pub async fn start(server: ServerPtr, host: String) -> ResultType<()> {
         log::info!("start rendezvous mediator of {}", host);
-        //If the investment agent type is http or https, then tcp forwarding is enabled.
-        if (cfg!(debug_assertions) && option_env!("TEST_TCP").is_some())
-            || Config::is_proxy()
-            || use_ws()
-            || crate::is_udp_disabled()
-        {
+        let socks = Config::get_socks();
+        if should_use_tcp_rendezvous(socks.as_ref()) {
             Self::start_tcp(server, host).await
+        } else if socks.is_some() {
+            match Self::start_udp(server.clone(), host.clone()).await {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    log::warn!(
+                        "SOCKS5 UDP rendezvous failed ({err}), falling back to TCP registration"
+                    );
+                    Self::start_tcp(server, host).await
+                }
+            }
         } else {
             Self::start_udp(server, host).await
         }
@@ -1798,6 +1809,78 @@ impl Drop for CheckIfResendPk {
     }
 }
 
+fn is_http_proxy(proxy: &str) -> bool {
+    let lower = proxy.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn should_use_tcp_rendezvous(socks: Option<&config::Socks5Server>) -> bool {
+    (cfg!(debug_assertions) && option_env!("TEST_TCP").is_some())
+        || socks.map_or(false, |s| is_http_proxy(&s.proxy))
+        || use_ws()
+        || crate::is_udp_disabled()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Socks5UdpEndpoint {
+    addr: String,
+    username: String,
+    password: String,
+}
+
+fn parse_socks5_udp_endpoint(conf: &config::Socks5Server) -> ResultType<Socks5UdpEndpoint> {
+    let trimmed = conf.proxy.trim();
+    let url = if trimmed.contains("://") {
+        url::Url::parse(trimmed)
+    } else {
+        url::Url::parse(&format!("socks5://{trimmed}"))
+    }
+    .map_err(|e| anyhow::anyhow!("Invalid SOCKS5 proxy URL: {e}"))?;
+
+    let host = url
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Invalid SOCKS5 proxy URL: missing host"))?;
+    let port = url.port().unwrap_or(1080);
+    let addr = format!("{host}:{port}");
+
+    let (username, password) = if !conf.username.is_empty() && !conf.password.is_empty() {
+        (conf.username.clone(), conf.password.clone())
+    } else if let Some(pwd) = url.password() {
+        (url.username().to_owned(), pwd.to_owned())
+    } else {
+        (String::new(), String::new())
+    };
+
+    Ok(Socks5UdpEndpoint {
+        addr,
+        username,
+        password,
+    })
+}
+
+async fn connect_rendezvous_udp(
+    host: &str,
+    ms_timeout: u64,
+) -> ResultType<(FramedSocket, TargetAddr<'static>)> {
+    if let Some(conf) = Config::get_socks() {
+        let endpoint = parse_socks5_udp_endpoint(&conf)?;
+        let ipv4 = !endpoint.addr.starts_with('[');
+        let socket = FramedSocket::new_proxy(
+            endpoint.addr.as_str(),
+            Config::get_any_listen_addr(ipv4),
+            endpoint.username.as_str(),
+            endpoint.password.as_str(),
+            ms_timeout,
+        )
+        .await?;
+        let target = host.into_target_addr()?.to_owned();
+        Ok((socket, target))
+    } else {
+        new_udp_for(host, ms_timeout).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1990,5 +2073,111 @@ mod tests {
         assert_eq!(super::late_answer_latency(LATE, 0), 1_000_000);
         assert_eq!(super::late_answer_latency(LATE, 50_000), LATE);
         assert_eq!(super::late_answer_latency(20_000, 0), 20_000);
+    }
+
+    #[test]
+    fn http_and_https_proxies_use_tcp_while_socks5_uses_udp() {
+        assert!(super::is_http_proxy("http://127.0.0.1:7890"));
+        assert!(super::is_http_proxy("HTTPS://proxy.example.com:8443"));
+        assert!(!super::is_http_proxy("socks5://127.0.0.1:7890"));
+        assert!(!super::is_http_proxy("127.0.0.1:7890"));
+
+        let socks = super::config::Socks5Server {
+            proxy: "socks5://127.0.0.1:7890".to_owned(),
+            username: String::new(),
+            password: String::new(),
+        };
+        let http = super::config::Socks5Server {
+            proxy: "http://127.0.0.1:7890".to_owned(),
+            username: String::new(),
+            password: String::new(),
+        };
+        assert!(!super::should_use_tcp_rendezvous(Some(&socks)));
+        assert!(super::should_use_tcp_rendezvous(Some(&http)));
+    }
+
+    #[test]
+    fn parse_socks5_udp_endpoint_handles_ipv6_default_port_and_embedded_auth() {
+        let parse = |proxy: &str, username: &str, password: &str| {
+            super::parse_socks5_udp_endpoint(&super::config::Socks5Server {
+                proxy: proxy.to_owned(),
+                username: username.to_owned(),
+                password: password.to_owned(),
+            })
+            .unwrap()
+        };
+
+        assert_eq!(
+            parse("socks5://127.0.0.1:7890", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "127.0.0.1:7890".to_owned(),
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+        assert_eq!(
+            parse("SOCKS5://proxy.example.com/", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "proxy.example.com:1080".to_owned(),
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+        assert_eq!(
+            parse("127.0.0.1:7890", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "127.0.0.1:7890".to_owned(),
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+        assert_eq!(
+            parse("127.0.0.1", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "127.0.0.1:1080".to_owned(),
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+        assert_eq!(
+            parse("socks5://[::1]:7890", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "[::1]:7890".to_owned(),
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+        assert_eq!(
+            parse("socks5://[::1]", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "[::1]:1080".to_owned(),
+                username: String::new(),
+                password: String::new(),
+            }
+        );
+        assert_eq!(
+            parse("socks5://alice:secret@proxy.example.com:1080", "", ""),
+            super::Socks5UdpEndpoint {
+                addr: "proxy.example.com:1080".to_owned(),
+                username: "alice".to_owned(),
+                password: "secret".to_owned(),
+            }
+        );
+        assert_eq!(
+            parse("socks5://alice:secret@proxy.example.com:1080", "bob", "pw"),
+            super::Socks5UdpEndpoint {
+                addr: "proxy.example.com:1080".to_owned(),
+                username: "bob".to_owned(),
+                password: "pw".to_owned(),
+            }
+        );
+        assert_eq!(
+            parse("socks5://alice:secret@proxy.example.com:1080", "bob", ""),
+            super::Socks5UdpEndpoint {
+                addr: "proxy.example.com:1080".to_owned(),
+                username: "alice".to_owned(),
+                password: "secret".to_owned(),
+            }
+        );
     }
 }

@@ -1,3 +1,20 @@
+> [!IMPORTANT]
+> **Fork 说明 / Fork Notice ([CHAOS-mnt/rustdesk](https://github.com/CHAOS-mnt/rustdesk))**
+>
+> **背景说明：** 上游 RustDesk 底层早已内置 SOCKS5 UDP 实现，却在 [`04e2792f5`](https://github.com/rustdesk/rustdesk/commit/04e2792f5fcab82018acffd56476b3851f154854) 中以 `use tcp only for socks5` 为由，将所有代理在注册入口强行切为仅 **RustDesk Server Pro** 支持的 TCP 注册，直接导致自建 **OSS** 服务端返回 `NOT_SUPPORT` 无法上线，使自带代理形同 Pro 专属功能。本 Fork 移除了这一人为限制。
+>
+> 本 Fork（`master` 分支）在上游 RustDesk 基础上修复了这一限制，使**自带全局 SOCKS5 代理**能够直接配合自建 **RustDesk Server OSS** 使用：
+> - **SOCKS5 UDP 注册与心跳**：配置 SOCKS5 代理时，ID 服务器（`hbbs`）注册与心跳不再被强制切到 TCP，而是通过 RustDesk 内置的 **SOCKS5 UDP ASSOCIATE** 转发，避免 OSS 服务端返回 `NOT_SUPPORT` 而无法上线；控制信令、中继数据与 HTTP 请求同样全程走该代理。
+> - **自动回退与协议兼容**：仅对 `http://` / `https://` 代理强制 TCP 注册；当 SOCKS5 代理不支持 UDP 或连续超时时，自动回退到原有的 TCP 注册路径，不破坏原有 TCP-only 代理兼容性。
+> - **地址与认证兼容**：支持省略协议头（默认 `socks5://`）与省略端口（默认 `1080`）、方括号 IPv6 地址（如 `socks5://[::1]`），以及 URL 内嵌认证与独立用户名/密码字段（与原 TCP 代理优先级一致）。
+> - **下载**：全平台预编译客户端（Windows / macOS / Linux / Android）见 [Releases](https://github.com/CHAOS-mnt/rustdesk/releases)（`nightly` 或对应版本标签）。
+>
+> **使用方式：**
+> - 无需新增配置或修改 `toml`，直接在客户端 **设置 → 网络 → Socks5/Http(s) 代理** 中填写支持 UDP 的 SOCKS5 代理地址（如 `127.0.0.1:7890` 或 `socks5://127.0.0.1:7890`）即可。
+> - 如果只需要“仅中继数据走代理、保留直连注册与 P2P”，可查看保留的 [`relay-proxy`](https://github.com/CHAOS-mnt/rustdesk/tree/relay-proxy) 分支。
+
+---
+
 <p align="center">
   <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
   <a href="#raw-steps-to-build">Build</a> •
