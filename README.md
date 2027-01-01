@@ -1,3 +1,25 @@
+> [!IMPORTANT]
+> **Fork 说明 / Fork Notice ([CHAOS-mnt/rustdesk](https://github.com/CHAOS-mnt/rustdesk))**
+>
+> 本 Fork 在上游 RustDesk 基础上新增了独立的 **Relay Proxy（中继专用代理）** 功能，用于配合自建 **RustDesk Server OSS** 使用：
+> - **分流路径**：仅 **Relay 中继数据连接** 走 `SOCKS5` / `HTTP(S) CONNECT` 代理；ID 服务器注册（UDP）、心跳、NAT 检测、连接协调信令、LAN 发现与普通 P2P 均保持原有直连行为，避免 OSS 服务端因全局代理切换 TCP 注册返回 `NOT_SUPPORT` 而无法上线。
+> - **兼容性**：按连接逻辑用途分流（兼容自定义端口），不改写 IPv4/域名目标，支持代理认证（含 URL 编码凭据解码）且日志与报错自动脱敏，代理不可用时明确报错不静默回退直连，兼容 Windows 服务模式与便携模式；未修改服务端与通信协议。
+> - **下载**：Windows x64 预编译客户端见 [Releases](https://github.com/CHAOS-mnt/rustdesk/releases)。
+>
+> **配置方式（`RustDesk2.toml`，软件设置里的全局代理请保持留空）：**
+> ```toml
+> [options]
+> relay-proxy = 'socks5://127.0.0.1:7890'
+> # 或 HTTP CONNECT 代理 / 或带认证：
+> # relay-proxy = 'http://127.0.0.1:7890'
+> # relay-proxy = 'socks5://user:pass@127.0.0.1:7890'
+> ```
+> - Windows 服务模式配置路径：`C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml`（修改后重启 `RustDesk` 服务）
+> - Windows 便携/交互模式配置路径：`%APPDATA%\RustDesk\config\RustDesk2.toml`
+> - 仅在进入中继模式（主控端开启 *Always connect via relay* 或使用 `ID/r`）时生效；可在被控端 `log\server\rustdesk_rCURRENT.log` 中搜索 `[relay-proxy]` 验证。
+
+---
+
 <p align="center">
   <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
   <a href="#raw-steps-to-build">Build</a> •
