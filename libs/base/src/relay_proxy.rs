@@ -8,8 +8,9 @@ use hbb_common::{
     websocket::{check_ws, is_ws_endpoint},
     ResultType, Stream,
 };
+use percent_encoding::percent_decode_str;
 use std::net::SocketAddr;
-use url::{ParseError, Url};
+use url::Url;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RelayProxyConfig {
@@ -24,20 +25,33 @@ pub fn parse_relay_proxy(raw: &str) -> ResultType<Option<RelayProxyConfig>> {
         return Ok(None);
     }
 
-    let url = match Url::parse(trimmed) {
-        Ok(u) => u,
-        Err(ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("socks5://{trimmed}"))
-            .map_err(|_| anyhow!("Invalid relay-proxy URL"))?,
-        Err(_) => bail!("Invalid relay-proxy URL"),
-    };
+    let mut url = if trimmed.contains("://") {
+        Url::parse(trimmed)
+    } else {
+        Url::parse(&format!("socks5://{trimmed}"))
+    }
+    .map_err(|_| anyhow!("Invalid relay-proxy URL"))?;
 
     let (scheme_label, default_port) = match url.scheme() {
         "socks5" => ("SOCKS5", 1080u16),
         "http" => ("HTTP", 80u16),
         "https" => ("HTTPS", 443u16),
-        scheme => bail!("Unsupported relay-proxy scheme: {scheme}"),
+        _ => bail!("Unsupported relay-proxy scheme"),
     };
 
+    let decode = |s: &str| {
+        percent_decode_str(s)
+            .decode_utf8()
+            .map(|s| s.into_owned())
+            .map_err(|_| anyhow!("Invalid relay-proxy credentials"))
+    };
+    let username = decode(url.username())?;
+    let password = decode(url.password().unwrap_or_default())?;
+    if !username.is_empty() && !password.is_empty() {
+        url.set_password(None)
+            .and_then(|_| url.set_username(""))
+            .map_err(|_| anyhow!("Invalid relay-proxy credentials"))?;
+    }
     let host = url
         .host_str()
         .filter(|h| !h.is_empty())
@@ -47,8 +61,8 @@ pub fn parse_relay_proxy(raw: &str) -> ResultType<Option<RelayProxyConfig>> {
     Ok(Some(RelayProxyConfig {
         server: Socks5Server {
             proxy: url.to_string(),
-            username: String::new(),
-            password: String::new(),
+            username,
+            password,
         },
         scheme_label,
         redacted_endpoint: format!("{host}:{port}"),
@@ -106,7 +120,7 @@ pub async fn connect_relay_tcp_with_raw(
 mod tests {
     use super::*;
     use crate::config::keys;
-    use hbb_common::config::NetworkType;
+    use hbb_common::config::{self, Config2, NetworkType};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -145,6 +159,10 @@ mod tests {
         let bare = parse_relay_proxy("127.0.0.1:7890").unwrap().unwrap();
         assert_eq!(bare.scheme_label, "SOCKS5");
         assert_eq!(bare.redacted_endpoint, "127.0.0.1:7890");
+        for endpoint in ["localhost:7890", "proxy.example.com:7890"] {
+            let proxy = parse_relay_proxy(endpoint).unwrap().unwrap();
+            assert_eq!(proxy.server.proxy, format!("socks5://{endpoint}"));
+        }
 
         let ipv6 = parse_relay_proxy("socks5://[::1]:7890").unwrap().unwrap();
         assert_eq!(ipv6.scheme_label, "SOCKS5");
@@ -267,7 +285,7 @@ mod tests {
             req
         });
 
-        let proxy_url = format!("http://alice:s3cr3t@{proxy_addr}");
+        let proxy_url = format!("http://a+b:p%40ss%3A%2F%25@{proxy_addr}");
         let stream =
             connect_relay_tcp_with_raw("relay.example.com".to_owned(), false, 3000, &proxy_url)
                 .await
@@ -280,9 +298,9 @@ mod tests {
             "unexpected HTTP CONNECT request: {:?}",
             req
         );
-        // base64("alice:s3cr3t") == "YWxpY2U6czNjcjN0"
+        // Basic auth for a+b:p@ss:/%
         assert!(
-            req.contains("Proxy-Authorization: Basic YWxpY2U6czNjcjN0\r\n"),
+            req.contains("Proxy-Authorization: Basic YStiOnBAc3M6LyU=\r\n"),
             "missing Proxy-Authorization header: {:?}",
             req
         );
@@ -304,16 +322,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_proxy_takes_precedence_over_global_proxy_and_keeps_global_state_independent() {
-        let prev_socks = Config::get_socks();
-        let prev_relay_proxy = Config::get_option(keys::OPTION_RELAY_PROXY);
+    async fn relay_proxy_storage_and_precedence() {
+        // Config is process-global and writes through to disk.
+        const CHILD: &str = "RUSTDESK_RELAY_TEST_CHILD";
+        let url = "socks5://127.0.0.1:7890";
+        let Some(dir) = std::env::var_os(CHILD) else {
+            let dir =
+                std::env::temp_dir().join(format!("RelayTest{}", hbb_common::rand::random::<u64>()));
+            std::fs::create_dir(&dir).unwrap();
+            let file = dir.join("Test2.toml");
+            let mut cfg = Config2::default();
+            cfg.options.insert(keys::OPTION_RELAY_PROXY.into(), url.into());
+            config::store_path(file, cfg).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, &dir)
+                .status()
+                .unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            assert!(status.success());
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        *config::APP_NAME.write().unwrap() = dir.join("Test").to_str().unwrap().into();
+        assert_eq!(Config2::file(), dir.join("Test2.toml"));
+        assert_eq!(Config::get_option(keys::OPTION_RELAY_PROXY), url);
 
         // 1. Only relay-proxy configured: global proxy state must stay Direct.
-        Config::set_socks(None);
-        Config::set_option(
-            keys::OPTION_RELAY_PROXY.to_owned(),
-            "socks5://127.0.0.1:7890".to_owned(),
-        );
         assert!(!Config::is_proxy());
         assert_eq!(Config::get_socks(), None);
         assert_eq!(Config::get_network_type(), NetworkType::Direct);
@@ -356,7 +391,6 @@ mod tests {
         );
         server.await.unwrap();
 
-        Config::set_option(keys::OPTION_RELAY_PROXY.to_owned(), prev_relay_proxy);
-        Config::set_socks(prev_socks);
+        Config::set_socks(None);
     }
 }

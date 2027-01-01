@@ -661,6 +661,7 @@ dependencies = [
  "libc",
  "log",
  "osascript",
+ "percent-encoding",
  "protobuf",
  "protobuf-codegen",
  "serde 1.0.228",
