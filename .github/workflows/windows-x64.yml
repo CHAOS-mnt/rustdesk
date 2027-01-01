@@ -8,6 +8,7 @@ on:
     paths-ignore:
       - "docs/**"
       - "README.md"
+      - ".github/workflows/release-windows-x64.yml"
 
 permissions:
   contents: read
